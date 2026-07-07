@@ -1,0 +1,42 @@
+# Isolated PostGIS instance for CamForge. Runs on 5443 so it never collides with
+# the system PostgreSQL 16 on 5432 (15 other databases) or the other project
+# containers already bound to 5433/5462. Data lives in ./pgdata (gitignored).
+# `docker compose down -v` wipes it.
+services:
+  db:
+    image: postgis/postgis:16-3.4
+    container_name: camforge-db
+    environment:
+      POSTGRES_USER: camforge
+      POSTGRES_PASSWORD: camforge
+      POSTGRES_DB: camforge
+    ports:
+      # Bind to localhost only — never expose the DB to the LAN.
+      - "127.0.0.1:5443:5432"
+    volumes:
+      - ./pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U camforge -d camforge"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Media relay / transcode server (Phase 4) — "our own transmission players with
+  # unified encoding". Ingests RTSP/RTMP/HLS on demand and republishes as WebRTC
+  # (sub-second) + LL-HLS. Opt-in: `docker compose --profile media up -d`.
+  # High host ports to avoid colliding with other local projects.
+  mediamtx:
+    image: bluenviron/mediamtx:latest-ffmpeg
+    container_name: camforge-mediamtx
+    profiles: ["media"]
+    # CRITICAL: bind to 127.0.0.1 ONLY. The control API (9997) is unauthenticated
+    # and can register runOnDemand ffmpeg commands (arbitrary process execution),
+    # so it must never be reachable from the LAN. Localhost-only closes that.
+    ports:
+      - "127.0.0.1:18554:8554" # RTSP
+      - "127.0.0.1:18888:8888" # HLS
+      - "127.0.0.1:18889:8889" # WebRTC (WHEP)
+      - "127.0.0.1:19997:9997" # control API — localhost only
+
+    volumes:
+      - ./mediamtx.yml:/mediamtx.yml:ro

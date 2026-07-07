@@ -1,0 +1,36 @@
+{
+  "name": "camforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "CamForge — a Sonar-style global camera-intelligence platform: aggregate public-by-design camera feeds, run defensive OSINT exposure monitoring on authorized assets, and analyze feeds with an AI relay.",
+  "type": "module",
+  "scripts": {
+    "dev": "next dev -p 3939",
+    "build": "next build",
+    "start": "next start -p 3939",
+    "db:up": "docker compose up -d",
+    "db:down": "docker compose down",
+    "db:migrate": "tsx scripts/migrate.ts",
+    "ingest": "tsx scripts/ingest.ts",
+    "relay:sync": "tsx scripts/relay-sync.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@anthropic-ai/sdk": "^0.70.0",
+    "fast-xml-parser": "^5.2.5",
+    "hls.js": "^1.6.16",
+    "maplibre-gl": "^5.9.0",
+    "next": "^15.5.4",
+    "postgres": "^3.4.7",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "@types/node": "^24.10.0",
+    "@types/react": "^19.1.0",
+    "@types/react-dom": "^19.1.0",
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3"
+  }
+}

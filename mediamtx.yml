@@ -1,0 +1,32 @@
+# CamForge MediaMTX config (local dev). Enables the control API, HLS, and WebRTC,
+# and grants all actions from anywhere so the app can register relay paths via the
+# API. Lock this down (real users, IP allowlist) before any non-local deployment.
+api: yes
+apiAddress: :9997
+hls: yes
+hlsAddress: :8888
+hlsAlwaysRemux: no
+# Allow the app (a different origin/port) to fetch the relay HLS — without this
+# the browser blocks playback with ERR_BLOCKED_BY_ORB / CORS.
+hlsAllowOrigin: "*"
+webrtc: yes
+webrtcAddress: :8889
+webrtcAllowOrigin: "*"
+rtsp: yes
+rtspAddress: :8554
+
+authInternalUsers:
+  - user: any
+    pass:
+    ips: []
+    permissions:
+      - action: publish
+      - action: read
+      - action: playback
+      - action: api
+      - action: metrics
+      - action: pprof
+
+# Dynamic paths are added at runtime via POST /v3/config/paths/add/<name>.
+paths:
+  all_others:
