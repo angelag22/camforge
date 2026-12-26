@@ -14,7 +14,7 @@ const PER_REGION = Number(process.env.WINDY_PER_REGION ?? "800"); // per-contine
 const PAGE = 50; // Windy v3 max page size
 // Global pagination caps at ~1050, so we page PER CONTINENT to pull a diverse
 // worldwide set, then dedup by webcamId.
-const CONTINENTS = ["EU", "NA", "AS", "SA", "AF", "OC"];
+const COUNTRIES = ["ES", "FR", "AD"]; // España, Francia y Andorra
 
 interface WindyWebcam {
   webcamId?: number;
@@ -30,6 +30,11 @@ interface WindyWebcam {
   };
   images?: { current?: { preview?: string }; daylight?: { preview?: string } };
   categories?: Array<{ id?: string; name?: string }>;
+  player?: {
+    live?: string;
+    day?: string;
+    lifetime?: string;
+  };
 }
 interface WindyResponse {
   total?: number;
@@ -68,20 +73,20 @@ export const windyConnector: Connector = {
     const out: CameraRecord[] = [];
     const seen = new Set<string>();
 
-    for (const continent of CONTINENTS) {
+    for (const country of COUNTRIES) {
       if (out.length >= MAX) break;
       for (let offset = 0; offset < PER_REGION; offset += PAGE) {
         if (out.length >= MAX) break;
         const url = new URL("https://api.windy.com/webcams/api/v3/webcams");
         url.searchParams.set("limit", String(PAGE));
         url.searchParams.set("offset", String(offset));
-        url.searchParams.set("continents", continent);
-        url.searchParams.set("include", "images,location,categories");
+        url.searchParams.set("countries", country);
+        url.searchParams.set("include", "images,location,categories,player");
         const res = await fetch(url, {
           headers: { "x-windy-api-key": key, "User-Agent": "CamForge/0.1" },
         });
         if (!res.ok) {
-          console.warn(`[windy] ${continent} HTTP ${res.status} at offset ${offset}`);
+          console.warn(`[windy] ${country} HTTP ${res.status} at offset ${offset}`);
           break;
         }
         const data = (await res.json()) as WindyResponse;
@@ -115,8 +120,8 @@ export const windyConnector: Connector = {
             region: w.location?.region ?? null,
             city: w.location?.city ?? null,
             vendor: null,
-            protocol: "http-snapshot",
-            source_url: preview,
+            protocol: w.player?.live ? "embed" : "http-snapshot",
+            source_url: w.player?.live ?? w.player?.day ?? preview,
             thumbnail_url: preview,
             has_audio: false,
             license_class: "display-only",

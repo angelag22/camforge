@@ -34,7 +34,7 @@ function Tile({ cam, index, onOpen }: { cam: Cam; index: number; onOpen: (c: Cam
   useEffect(() => {
     if (cam.protocol === "embed" || !cam.thumbnail_url) return;
     const stagger = (index % 12) * 250;
-    const id = setInterval(() => setT(Date.now()), 5000 + stagger);
+    const id = setInterval(() => setT(Date.now()), 30000 + stagger);
     setT(Date.now());
     return () => clearInterval(id);
   }, [cam.protocol, cam.thumbnail_url, index]);
@@ -122,7 +122,7 @@ function Focus({ cam, onClose }: { cam: Cam; onClose: () => void }) {
         setObs(Array.isArray(d.observations) ? (d.observations as Observation[]) : []);
       })
       .catch(() => {});
-    const id = setInterval(() => setT(Date.now()), 3000);
+    const id = setInterval(() => setT(Date.now()), 30000);
     return () => {
       stop = true;
       clearInterval(id);

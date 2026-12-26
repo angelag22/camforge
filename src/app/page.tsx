@@ -32,10 +32,8 @@ const DARK_STYLE: maplibregl.StyleSpecification = {
     carto: {
       type: "raster",
       tiles: [
-        "https://a.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://b.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-        "https://c.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}.png",
-      ],
+        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
+        ],
       tileSize: 256,
       attribution: "© OpenStreetMap · © CARTO",
     },
@@ -71,6 +69,7 @@ export default function Home() {
   const [place, setPlace] = useState("");
   const [type, setType] = useState("");
   const [source, setSource] = useState("");
+  const [country, setCountry] = useState("");
   const [q, setQ] = useState("");
   const [total, setTotal] = useState(0);
   const [stats, setStats] = useState<{ cameras: number; sources: number } | null>(null);
@@ -113,6 +112,7 @@ export default function Home() {
     });
     if (type) params.set("type", type);
     if (source) params.set("source", source);
+    if (country) params.set("country", country);
     if (q) params.set("q", q);
     const res = await fetch(`/api/cameras/search?${params}`);
     if (!res.ok) return;
@@ -129,7 +129,7 @@ export default function Home() {
     };
     const src = map.getSource("cameras") as maplibregl.GeoJSONSource | undefined;
     if (src) src.setData(fc as unknown as GeoJSON.FeatureCollection);
-  }, [type, source, q]);
+  }, [type, source, q, country]);
 
   const scheduleSearch = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
@@ -139,9 +139,18 @@ export default function Home() {
   // The moveend handler is bound once at mount; point it at the latest closure
   // so active filters (which live in runSearch's deps) survive map movement.
   const scheduleSearchRef = useRef(scheduleSearch);
+  const countryMountedRef = useRef(false);
   scheduleSearchRef.current = scheduleSearch;
 
   // Init map once.
+  useEffect(() => {
+    if (!countryMountedRef.current) {
+      countryMountedRef.current = true;
+      return;
+    }
+    scheduleSearchRef.current();
+  }, [country]);
+
   useEffect(() => {
     if (mapRef.current || !containerRef.current) return;
     const map = new maplibregl.Map({
@@ -216,7 +225,7 @@ export default function Home() {
     if (!selected) return;
     setTick(Date.now());
     if (selected.protocol === "http-snapshot") {
-      const t = setInterval(() => setTick(Date.now()), 3000);
+      const t = setInterval(() => setTick(Date.now()), 30000);
       return () => clearInterval(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -315,6 +324,12 @@ export default function Home() {
                 {(SOURCE_LABELS[s.source_id] ?? s.source_id)} ({s.n})
               </option>
             ))}
+          </select>
+          <select value={country} onMouseDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => setCountry(e.target.value)}>
+            <option value="">Todos</option>
+            <option value="FR">FR</option>
+            <option value="ES">ES</option>
+            <option value="AD">AD</option>
           </select>
         </div>
         <div className="field">
