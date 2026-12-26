@@ -1,19 +1,14 @@
-// Windy Webcams API v3 — the largest curated GLOBAL webcam directory. This is a
-// DISPLAY-ONLY source: Windy's ToS forbids redistributing its data as your own
-// API and requires visible "Webcams provided by windy.com" attribution. We store
-// license_class = 'display-only' so a production API gateway can exclude these
-// from any re-exported feed; the UI renders the required attribution. Image URLs
-// expire (~10 min free tier), so previews are refreshed on each ingest.
+﻿// Windy Webcams API v3 — global webcam directory (display-only).
+// Requires visible "Webcams provided by windy.com" attribution.
+// Preview URLs expire quickly, so previews are refreshed on each ingest.
 
 import type { Connector } from "./types";
 import type { CameraRecord, CameraType } from "@/lib/types";
 import { optionalEnv } from "@/lib/env";
 
 const MAX = Number(process.env.WINDY_MAX ?? "3000"); // overall cap
-const PER_REGION = Number(process.env.WINDY_PER_REGION ?? "800"); // per-continent cap
+const PER_REGION = Number(process.env.WINDY_PER_REGION ?? "1050"); // per-country pagination cap
 const PAGE = 50; // Windy v3 max page size
-// Global pagination caps at ~1050, so we page PER CONTINENT to pull a diverse
-// worldwide set, then dedup by webcamId.
 const COUNTRIES = ["ES", "FR", "AD"]; // España, Francia y Andorra
 
 interface WindyWebcam {
@@ -55,6 +50,8 @@ function mapType(cats: Array<{ id?: string; name?: string }> = []): CameraType {
   return "tourism";
 }
 
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
 export const windyConnector: Connector = {
   source: {
     id: "windy",
@@ -72,9 +69,12 @@ export const windyConnector: Connector = {
     }
     const out: CameraRecord[] = [];
     const seen = new Set<string>();
+    let rawCount = 0;
 
     for (const country of COUNTRIES) {
       if (out.length >= MAX) break;
+      let countryAccepted = 0;
+
       for (let offset = 0; offset < PER_REGION; offset += PAGE) {
         if (out.length >= MAX) break;
         const url = new URL("https://api.windy.com/webcams/api/v3/webcams");
@@ -82,16 +82,25 @@ export const windyConnector: Connector = {
         url.searchParams.set("offset", String(offset));
         url.searchParams.set("countries", country);
         url.searchParams.set("include", "images,location,categories,player");
+
         const res = await fetch(url, {
           headers: { "x-windy-api-key": key, "User-Agent": "CamForge/0.1" },
         });
         if (!res.ok) {
-          console.warn(`[windy] ${country} HTTP ${res.status} at offset ${offset}`);
+          const body = (await res.text().catch(() => "")).slice(0, 160);
+          if (res.status === 400 && offset >= 1000) {
+            console.info(`[windy] ${country} hit pagination cap at offset ${offset} (400)`);
+          } else {
+            console.warn(`[windy] ${country} HTTP ${res.status} at offset ${offset}: ${body}`);
+          }
           break;
         }
+
         const data = (await res.json()) as WindyResponse;
         const cams = data.webcams ?? [];
         if (!cams.length) break;
+        rawCount += cams.length;
+
         for (const w of cams) {
           const lat = w.location?.latitude;
           const lon = w.location?.longitude;
@@ -107,6 +116,7 @@ export const windyConnector: Connector = {
             continue;
           }
           seen.add(wid);
+          countryAccepted += 1;
           out.push({
             source_id: "windy",
             external_id: wid,
@@ -129,9 +139,15 @@ export const windyConnector: Connector = {
             tags: w.status ? [w.status] : [],
           });
         }
+
         if (cams.length < PAGE) break;
+        await sleep(120);
       }
+
+      console.info(`[windy] ${country} accepted=${countryAccepted} (total=${out.length})`);
     }
+
+    console.info(`[windy] done rawCount=${rawCount} acceptedCount=${out.length}`);
     return out;
   },
 };
