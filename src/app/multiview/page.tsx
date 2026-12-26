@@ -28,14 +28,13 @@ const SOURCE_COLORS: Record<string, string> = {
   "youtube-live": "#ff5252",
 };
 
-// One tile = one live-refreshing snapshot (or a static thumbnail for embeds).
 function Tile({ cam, index, onOpen }: { cam: Cam; index: number; onOpen: (c: Cam) => void }) {
-  const [t, setT] = useState(0);
+  const [t, setT] = useState(() => Date.now());
+
   useEffect(() => {
     if (cam.protocol === "embed" || !cam.thumbnail_url) return;
     const stagger = (index % 12) * 250;
     const id = setInterval(() => setT(Date.now()), 30000 + stagger);
-    setT(Date.now());
     return () => clearInterval(id);
   }, [cam.protocol, cam.thumbnail_url, index]);
 
@@ -43,10 +42,10 @@ function Tile({ cam, index, onOpen }: { cam: Cam; index: number; onOpen: (c: Cam
     cam.protocol === "embed"
       ? cam.thumbnail_url
       : cam.source === "windy"
-        ? `/api/thumb/${cam.id}?_t=${t}` // Windy previews expire -- proxy re-resolves
+        ? `/api/thumb/${cam.id}?_t=${t}`
         : cam.thumbnail_url
           ? `${cam.thumbnail_url}${cam.thumbnail_url.includes("?") ? "&" : "?"}_t=${t}`
-          : cam.thumbnail_url;
+          : undefined;
 
   return (
     <div
@@ -105,16 +104,15 @@ function Tile({ cam, index, onOpen }: { cam: Cam; index: number; onOpen: (c: Cam
   );
 }
 
-// Focus overlay — plays the selected camera live from OUR system.
 function Focus({ cam, onClose }: { cam: Cam; onClose: () => void }) {
   const [detail, setDetail] = useState<Cam | null>(null);
   const [obs, setObs] = useState<Observation[]>([]);
   const [lowLatency, setLowLatency] = useState(false);
-  const [t, setT] = useState(0);
+  const [t, setT] = useState(() => Date.now());
 
   useEffect(() => {
     let stop = false;
-    fetch(`/api/cameras/${cam.id}`)
+    fetch(`/api/cameras/${encodeURIComponent(cam.id)}`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (stop || !d?.camera) return;
@@ -131,6 +129,7 @@ function Focus({ cam, onClose }: { cam: Cam; onClose: () => void }) {
 
   const c = detail ?? cam;
   const hasLive = !!(c.video_url || c.stream_url);
+
   return (
     <div
       onClick={onClose}
@@ -219,6 +218,7 @@ function Focus({ cam, onClose }: { cam: Cam; onClose: () => void }) {
           {c.attribution ? ` · ${c.attribution}` : ""}
         </div>
         <CameraAnalyze
+          key={c.id}
           camId={c.id}
           canAnalyze={c.protocol !== "embed"}
           initialObservations={obs}
@@ -237,18 +237,24 @@ export default function Multiview() {
 
   useEffect(() => {
     const sp = new URLSearchParams(window.location.search);
-    const parts = ["type", "source", "q", "place"]
+    const parts = ["type", "source", "country", "q", "place"]
       .map((k) => (sp.get(k) ? `${k}=${sp.get(k)}` : ""))
       .filter(Boolean);
     setLabel(parts.join(" · ") || "all cameras");
+
     const query = new URLSearchParams(sp);
     if (!query.get("bbox") && !query.get("place")) query.set("bbox", "-180,-85,180,85");
     query.set("limit", "60");
+
     fetch(`/api/cameras/search?${query.toString()}`)
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : { cameras: [], total: 0 }))
       .then((d) => {
-        setCams(d.cameras ?? []);
-        setTotal(d.total ?? 0);
+        setCams(Array.isArray(d.cameras) ? d.cameras : []);
+        setTotal(Number(d.total ?? 0));
+      })
+      .catch(() => {
+        setCams([]);
+        setTotal(0);
       })
       .finally(() => setLoading(false));
   }, []);
