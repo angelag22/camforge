@@ -6,7 +6,6 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import { LiveVideo } from "./LiveVideo";
 import { CameraAnalyze, type Observation } from "./CameraAnalyze";
 
-// Friendly labels for source ids; unknown ids fall back to the raw id.
 const SOURCE_LABELS: Record<string, string> = {
   caltrans: "Caltrans (California)",
   "tfl-jamcams": "TfL (London)",
@@ -26,19 +25,17 @@ const TYPE_COLORS: Record<string, string> = {
   "public-space": "#f72585",
 };
 
-const DARK_STYLE: maplibregl.StyleSpecification = {
+const MAP_STYLE: maplibregl.StyleSpecification = {
   version: 8,
   sources: {
-    carto: {
+    osm: {
       type: "raster",
-      tiles: [
-        "https://tile.openstreetmap.org/{z}/{x}/{y}.png",
-        ],
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
-      attribution: "© OpenStreetMap · © CARTO",
+      attribution: "© OpenStreetMap",
     },
   },
-  layers: [{ id: "carto", type: "raster", source: "carto" }],
+  layers: [{ id: "osm", type: "raster", source: "osm" }],
 };
 
 interface Cam {
@@ -61,10 +58,21 @@ interface Cam {
   country_code?: string;
 }
 
+interface OsintResponse {
+  status?: number;
+  error?: string;
+  reason?: string;
+  howto?: string;
+  hint?: string;
+  total?: number;
+  stored?: number;
+}
+
 export default function Home() {
   const mapRef = useRef<maplibregl.Map | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const mapReadyRef = useRef(false);
 
   const [place, setPlace] = useState("");
   const [type, setType] = useState("");
@@ -77,13 +85,12 @@ export default function Home() {
 
   const [selected, setSelected] = useState<Cam | null>(null);
   const [selectedObs, setSelectedObs] = useState<Observation[]>([]);
-  const [tick, setTick] = useState(0); // drives live snapshot refresh
+  const [tick, setTick] = useState(0);
 
   const [osintScope, setOsintScope] = useState("");
-  const [osintResult, setOsintResult] = useState<any>(null);
+  const [osintResult, setOsintResult] = useState<OsintResponse | null>(null);
   const [osintBusy, setOsintBusy] = useState(false);
 
-  // Live playback (HLS-first, WebRTC opt-in) is handled by <LiveVideo>.
   const [lowLatency, setLowLatency] = useState(false);
 
   async function osintScan() {
@@ -96,7 +103,8 @@ export default function Home() {
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ scope: osintScope.trim(), engine: "shodan" }),
       });
-      setOsintResult({ status: res.status, ...(await res.json()) });
+      const json = (await res.json()) as OsintResponse;
+      setOsintResult({ status: res.status, ...json });
     } finally {
       setOsintBusy(false);
     }
@@ -104,7 +112,7 @@ export default function Home() {
 
   const runSearch = useCallback(async () => {
     const map = mapRef.current;
-    if (!map) return;
+    if (!map || !mapReadyRef.current) return;
     const b = map.getBounds();
     const params = new URLSearchParams({
       bbox: [b.getWest(), b.getSouth(), b.getEast(), b.getNorth()].join(","),
@@ -114,74 +122,79 @@ export default function Home() {
     if (source) params.set("source", source);
     if (country) params.set("country", country);
     if (q) params.set("q", q);
+
     const res = await fetch(`/api/cameras/search?${params}`);
     if (!res.ok) return;
     const data = await res.json();
-    setTotal(data.total ?? 0);
+    setTotal(Number(data.total ?? 0));
     const cams: Cam[] = Array.isArray(data.cameras) ? data.cameras : [];
-    const fc = {
-      type: "FeatureCollection" as const,
+    const fc: GeoJSON.FeatureCollection = {
+      type: "FeatureCollection",
       features: cams.map((c) => ({
-        type: "Feature" as const,
-        geometry: { type: "Point" as const, coordinates: [c.lon, c.lat] },
+        type: "Feature",
+        geometry: { type: "Point", coordinates: [c.lon, c.lat] },
         properties: c as unknown as Record<string, unknown>,
       })),
     };
     const src = map.getSource("cameras") as maplibregl.GeoJSONSource | undefined;
-    if (src) src.setData(fc as unknown as GeoJSON.FeatureCollection);
-  }, [type, source, q, country]);
+    if (src) src.setData(fc);
+  }, [type, source, country, q]);
+
+  const runSearchRef = useRef(runSearch);
+  runSearchRef.current = runSearch;
 
   const scheduleSearch = useCallback(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
-    debounceRef.current = setTimeout(() => void runSearch(), 350);
-  }, [runSearch]);
+    debounceRef.current = setTimeout(() => {
+      void runSearchRef.current();
+    }, 300);
+  }, []);
 
-  // The moveend handler is bound once at mount; point it at the latest closure
-  // so active filters (which live in runSearch's deps) survive map movement.
-  const scheduleSearchRef = useRef(scheduleSearch);
-  const countryMountedRef = useRef(false);
-  scheduleSearchRef.current = scheduleSearch;
+  async function openCamera(id: string) {
+    const res = await fetch(`/api/cameras/${encodeURIComponent(id)}`);
+    if (!res.ok) return;
+    const data = await res.json();
+    setSelected(data.camera as Cam);
+    setSelectedObs(Array.isArray(data.observations) ? (data.observations as Observation[]) : []);
+  }
 
-  // Init map once.
-  useEffect(() => {
-    if (!countryMountedRef.current) {
-      countryMountedRef.current = true;
-      return;
-    }
-    scheduleSearchRef.current();
-  }, [country]);
-
+  // Inicializar mapa una sola vez
   useEffect(() => {
     if (mapRef.current || !containerRef.current) return;
+
     const map = new maplibregl.Map({
       container: containerRef.current,
-      style: DARK_STYLE,
-      center: [-119, 36.2], // California — where most of the seeded cams are
+      style: MAP_STYLE,
+      center: [2.5, 41.8], // ES / FR / AD por defecto
       zoom: 5,
     });
     mapRef.current = map;
     map.addControl(new maplibregl.NavigationControl(), "top-left");
 
     map.on("load", () => {
+      mapReadyRef.current = true;
       map.addSource("cameras", {
         type: "geojson",
         data: { type: "FeatureCollection", features: [] },
       });
-      const colorMatch: any = ["match", ["get", "type"]];
+
+      const colorMatch: unknown[] = ["match", ["get", "type"]];
       for (const [t, c] of Object.entries(TYPE_COLORS)) colorMatch.push(t, c);
       colorMatch.push("#9fb0c0");
+
       map.addLayer({
         id: "cam-layer",
         type: "circle",
         source: "cameras",
         paint: {
           "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 3, 12, 6],
-          "circle-color": colorMatch,
+          "circle-color": colorMatch as maplibregl.ExpressionSpecification,
           "circle-stroke-width": 1,
           "circle-stroke-color": "#0b0f14",
           "circle-opacity": 0.9,
         },
       });
+
       map.on("mouseenter", "cam-layer", () => {
         map.getCanvas().style.cursor = "pointer";
       });
@@ -190,37 +203,49 @@ export default function Home() {
       });
       map.on("click", "cam-layer", (e) => {
         const f = e.features?.[0];
-        if (!f) return;
-        void openCamera((f.properties as any).id as string);
+        const camId = (f?.properties as { id?: string } | undefined)?.id;
+        if (camId) void openCamera(camId);
       });
-      void runSearch();
+
+      void runSearchRef.current();
     });
-    map.on("moveend", () => scheduleSearchRef.current());
+
+    map.on("moveend", () => {
+      scheduleSearch();
+    });
 
     return () => {
+      if (debounceRef.current) clearTimeout(debounceRef.current);
+      mapReadyRef.current = false;
       map.remove();
       mapRef.current = null;
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [scheduleSearch]);
+
+  // Re-buscar cuando cambian filtros
+  useEffect(() => {
+    if (!mapReadyRef.current) return;
+    scheduleSearch();
+  }, [type, source, country, q, scheduleSearch]);
 
   useEffect(() => {
     fetch("/api/stats")
-      .then((r) => r.json())
+      .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
-        setStats(d.totals);
+        if (!d) return;
+        setStats(d.totals ?? null);
         if (Array.isArray(d.bySource)) {
-          setSourceList(d.bySource.map((s: { source_id: string; n: string | number }) => ({
-            source_id: s.source_id,
-            n: Number(s.n),
-          })));
+          setSourceList(
+            d.bySource.map((s: { source_id: string; n: string | number }) => ({
+              source_id: s.source_id,
+              n: Number(s.n),
+            })),
+          );
         }
       })
       .catch(() => {});
   }, []);
 
-  // Live in-app monitor: refresh snapshots every few seconds and auto-start the
-  // stream relay so a selected camera plays live from OUR system, not the source.
   useEffect(() => {
     if (!selected) return;
     setTick(Date.now());
@@ -228,16 +253,7 @@ export default function Home() {
       const t = setInterval(() => setTick(Date.now()), 30000);
       return () => clearInterval(t);
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id]);
-
-  async function openCamera(id: string) {
-    const res = await fetch(`/api/cameras/${id}`);
-    if (!res.ok) return;
-    const data = await res.json();
-    setSelected(data.camera as Cam);
-    setSelectedObs(Array.isArray(data.observations) ? (data.observations as Observation[]) : []);
-  }
+  }, [selected]);
 
   async function goToPlace(e?: React.FormEvent) {
     e?.preventDefault();
@@ -248,15 +264,24 @@ export default function Home() {
     const res = await fetch(`/api/geocode?q=${encodeURIComponent(place)}`);
     if (!res.ok) return;
     const g = await res.json();
-    mapRef.current?.fitBounds(
-      [
-        [g.bbox[0], g.bbox[1]],
-        [g.bbox[2], g.bbox[3]],
-      ],
-      { padding: 40, maxZoom: 14, duration: 800 },
-    );
-    // moveend fires runSearch automatically
+    if (Array.isArray(g?.bbox) && g.bbox.length === 4) {
+      mapRef.current?.fitBounds(
+        [
+          [g.bbox[0], g.bbox[1]],
+          [g.bbox[2], g.bbox[3]],
+        ],
+        { padding: 40, maxZoom: 14, duration: 800 },
+      );
+    }
   }
+
+  const multiviewParams = new URLSearchParams({
+    ...(type ? { type } : {}),
+    ...(source ? { source } : {}),
+    ...(country ? { country } : {}),
+    ...(q ? { q } : {}),
+    ...(place ? { place } : {}),
+  }).toString();
 
   return (
     <div id="app">
@@ -290,7 +315,7 @@ export default function Home() {
             <input
               value={place}
               onChange={(e) => setPlace(e.target.value)}
-              placeholder="e.g. Los Angeles, London, France"
+              placeholder="e.g. Barcelona, Paris, Andorra"
             />
           </div>
           <button className="primary" type="submit">
@@ -301,12 +326,7 @@ export default function Home() {
         <h2>Filters</h2>
         <div className="field">
           <label>Type</label>
-          <select
-            value={type}
-            onChange={(e) => {
-              setType(e.target.value);
-            }}
-          >
+          <select value={type} onChange={(e) => setType(e.target.value)}>
             <option value="">all types</option>
             {Object.keys(TYPE_COLORS).map((t) => (
               <option key={t} value={t}>
@@ -321,11 +341,14 @@ export default function Home() {
             <option value="">all sources</option>
             {sourceList.map((s) => (
               <option key={s.source_id} value={s.source_id}>
-                {(SOURCE_LABELS[s.source_id] ?? s.source_id)} ({s.n})
+                {SOURCE_LABELS[s.source_id] ?? s.source_id} ({s.n})
               </option>
             ))}
           </select>
-          <select value={country} onMouseDown={(e) => e.stopPropagation()} onPointerDown={(e) => e.stopPropagation()} onChange={(e) => setCountry(e.target.value)}>
+        </div>
+        <div className="field">
+          <label>Country</label>
+          <select value={country} onChange={(e) => setCountry(e.target.value)}>
             <option value="">Todos</option>
             <option value="FR">FR</option>
             <option value="ES">ES</option>
@@ -346,12 +369,7 @@ export default function Home() {
         <a
           className="ghost"
           style={{ display: "block", textAlign: "center", marginTop: 8, textDecoration: "none" }}
-          href={`/multiview?${new URLSearchParams({
-            ...(type ? { type } : {}),
-            ...(source ? { source } : {}),
-            ...(q ? { q } : {}),
-            ...(place ? { place } : {}),
-          }).toString()}`}
+          href={multiviewParams ? `/multiview?${multiviewParams}` : "/multiview"}
         >
           ▦ Open multiview wall
         </a>
@@ -382,8 +400,8 @@ export default function Home() {
               </>
             ) : (
               <div>
-                Found <b>{osintResult.total}</b> · stored <b>{osintResult.stored}</b>{" "}
-                exposure records. Route to responsible disclosure.
+                Found <b>{osintResult.total}</b> · stored <b>{osintResult.stored}</b> exposure
+                records. Route to responsible disclosure.
               </div>
             )}
           </div>
@@ -391,9 +409,8 @@ export default function Home() {
 
         <h2>About</h2>
         <p className="muted">
-          Public-by-design feeds only. Audio is stripped at relay. The OSINT
-          exposure module is scoped to authorized assets. Click a marker to open a
-          camera and run the AI relay.
+          Public-by-design feeds only. Audio is stripped at relay. The OSINT exposure module is
+          scoped to authorized assets. Click a marker to open a camera and run the AI relay.
         </p>
       </aside>
 
@@ -409,20 +426,14 @@ export default function Home() {
 
         {selected && (
           <div className="panel">
-            <button
-              className="ghost"
-              style={{ float: "right" }}
-              onClick={() => setSelected(null)}
-            >
+            <button className="ghost" style={{ float: "right" }} onClick={() => setSelected(null)}>
               ✕
             </button>
             <h3>{selected.name}</h3>
             <div className="meta">
               <span className="badge">{selected.type}</span>
               <span className="badge">{selected.source}</span>
-              {[selected.city, selected.region, selected.country_code]
-                .filter(Boolean)
-                .join(" · ")}
+              {[selected.city, selected.region, selected.country_code].filter(Boolean).join(" · ")}
             </div>
             {selected.protocol === "embed" ? (
               selected.source_url && (
