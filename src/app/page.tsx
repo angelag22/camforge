@@ -30,9 +30,10 @@ const MAP_STYLE: maplibregl.StyleSpecification = {
   sources: {
     osm: {
       type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tiles: ["https://a.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}.png"],
       tileSize: 256,
-      attribution: "© OpenStreetMap",
+      maxzoom: 19,
+      attribution: "© OpenStreetMap © CARTO",
     },
   },
   layers: [{ id: "osm", type: "raster", source: "osm" }],
