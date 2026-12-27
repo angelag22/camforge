@@ -126,6 +126,19 @@ for (const connector of list) {
           ) select count(*)::int as n from upd
         `;
         offlined = Number(n);
+        if (c.source.id === "youtube-live" && accepted >= 20) {
+          const [{ n: pruned }] = await sql`
+            with del as (
+              delete from cameras
+              where source_id = 'youtube-live'
+                and status = 'offline'
+              returning 1
+            ) select count(*)::int as n from del
+          `;
+          if (Number(pruned) > 0) {
+            console.log(`  [youtube-live] pruned ${pruned} offline cameras`);
+          }
+        }
       } else {
         console.warn(
           `  [${c.source.id}] discovered ${discovered} < 50% of ${dbCount} known -- skipping offline sweep (feed looks truncated)`,
